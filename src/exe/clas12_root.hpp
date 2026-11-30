@@ -78,11 +78,38 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
   static std::atomic<size_t> total_events{0};
   static std::atomic<size_t> total_twopion_events{0};
 
+  // Event-level cut counters (local to this thread)
+  size_t events_read = 0;
+  size_t rejected_no_mc = 0;
+  size_t rejected_electron = 0;
+  size_t rejected_missing_particle = 0;
+  size_t rejected_topology = 0;
+  size_t rejected_wq2_weight = 0;
+  size_t events_survived_all_cuts = 0;
+
   // For each event
   for (size_t current_event = 0; current_event < num_of_events; current_event++) {
 
     // Get current event
-    _chain->GetEntry(current_event);
+    // _chain->GetEntry(current_event);
+
+    Long64_t bytes_read = _chain->GetEntry(current_event);
+
+    if (current_event < 20) {
+        std::cout << "Entry " << current_event
+                  << " | bytes read = " << bytes_read
+                  << " | event number = " << data->event()
+                  << std::endl;
+    }
+
+    if (bytes_read <= 0) {
+        std::cerr << "Failed to read entry " << current_event << std::endl;
+        continue;
+    }
+
+    if (!is_gen_data && (is_rec_data || is_exp_data)) {
+        events_read++;
+    }
 
     if (current_event < 10) {
         std::cout
@@ -160,7 +187,13 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         output.pid_pim_mc = 0;
 
         // Make cuts
-        if (is_rec_data && data->mc_npart() < 1) continue;
+        // if (is_rec_data && data->mc_npart() < 1) continue;
+
+        // Reject reconstructed events with no MC particles
+        if (is_rec_data && data->mc_npart() < 1) {
+            rejected_no_mc++;
+            continue;
+        }
         auto dt = std::make_shared<Delta_T>(data);
         auto cuts = std::make_shared<Pass2_Cuts>(data);
 
@@ -168,8 +201,14 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
             std::cout << "ElectronCuts first event = " << cuts->ElectronCuts()  << std::endl;
         }
         
-        if (!cuts->ElectronCuts()) continue;
+        // if (!cuts->ElectronCuts()) continue;
         
+        // total_events.fetch_add(1, std::memory_order_relaxed);
+        if (!cuts->ElectronCuts()) {
+            rejected_electron++;
+            continue;
+        }
+
         total_events.fetch_add(1, std::memory_order_relaxed);
 
         // ----- Reconstructed reaction class -----
@@ -220,34 +259,96 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         pip_idx  = best(pip_score);
         pim_idx  = best(pim_score);
 
+        // Check whether the event has the particles required by its topology
+        bool requires_proton =
+            is_topology_excl || is_topology_mPip || is_topology_mPim;
+
+        bool requires_pip =
+            is_topology_excl || is_topology_mProt || is_topology_mPim;
+
+        bool requires_pim =
+            is_topology_excl || is_topology_mProt || is_topology_mPip;
+
+        if ((requires_proton && prot_idx < 0) ||
+            (requires_pip && pip_idx < 0) ||
+            (requires_pim && pim_idx < 0)) {
+
+            rejected_missing_particle++;
+            continue;
+        }
+
         if (prot_idx >= 0) event->SetProton(prot_idx);
         if (pip_idx  >= 0) event->SetPip(pip_idx);
         if (pim_idx  >= 0) event->SetPim(pim_idx);
 
-        auto get_mc_pid = [&](int rec_index) {
-            if (rec_index < 0) return -999;
-            int mc_idx = data->rectoGen_mcindex(rec_index);
+        // auto get_mc_pid = [&](int rec_index) {
+        //     if (rec_index < 0) return -999;
+        //     int mc_idx = data->rectoGen_mcindex(rec_index);
             
-            if (mc_idx >= 0 && mc_idx < data->mc_npart()) {
-                return data->mc_pid(mc_idx);
+        //     if (mc_idx >= 0 && mc_idx < data->mc_npart()) {
+        //         return data->mc_pid(mc_idx);
+        //     }
+
+        //     return -999;
+        // };
+
+        // if (prot_idx >= 0) {
+        //     output.pid_prot_rec = data->pid(prot_idx);
+        //     output.pid_prot_mc  = get_mc_pid(prot_idx);
+        // }
+
+        // if (pip_idx >= 0) {
+        //     output.pid_pip_rec = data->pid(pip_idx);
+        //     output.pid_pip_mc  = get_mc_pid(pip_idx);
+        // }
+
+        // if (pim_idx >= 0) {
+        //     output.pid_pim_rec = data->pid(pim_idx);
+        //     output.pid_pim_mc  = get_mc_pid(pim_idx);
+        // }
+
+        // Only retrieve MC particle information for reconstructed simulation.
+        if (is_rec_data) {
+
+            auto get_mc_pid = [&](int rec_index) {
+                if (rec_index < 0) return -999;
+
+                int mc_idx = data->rectoGen_mcindex(rec_index);
+
+                if (mc_idx >= 0 && mc_idx < data->mc_npart()) {
+                    return data->mc_pid(mc_idx);
+                }
+
+                return -999;
+            };
+
+            if (prot_idx >= 0) {
+                output.pid_prot_rec = data->pid(prot_idx);
+                output.pid_prot_mc = get_mc_pid(prot_idx);
             }
 
-            return -999;
-        };
+            if (pip_idx >= 0) {
+                output.pid_pip_rec = data->pid(pip_idx);
+                output.pid_pip_mc = get_mc_pid(pip_idx);
+            }
 
-        if (prot_idx >= 0) {
-            output.pid_prot_rec = data->pid(prot_idx);
-            output.pid_prot_mc  = get_mc_pid(prot_idx);
+            if (pim_idx >= 0) {
+                output.pid_pim_rec = data->pid(pim_idx);
+                output.pid_pim_mc = get_mc_pid(pim_idx);
+            }
         }
 
-        if (pip_idx >= 0) {
-            output.pid_pip_rec = data->pid(pip_idx);
-            output.pid_pip_mc  = get_mc_pid(pip_idx);
-        }
+        // Experimental data: store reconstructed PID only.
+        else if (is_exp_data) {
 
-        if (pim_idx >= 0) {
-            output.pid_pim_rec = data->pid(pim_idx);
-            output.pid_pim_mc  = get_mc_pid(pim_idx);
+            if (prot_idx >= 0)
+                output.pid_prot_rec = data->pid(prot_idx);
+
+            if (pip_idx >= 0)
+                output.pid_pip_rec = data->pid(pip_idx);
+
+            if (pim_idx >= 0)
+                output.pid_pim_rec = data->pid(pim_idx);
         }
               
         double q2_min_analysis = -1.0, q2_max_analysis = 30.0;
@@ -274,14 +375,33 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         }
 
         // Update the condition to use the dynamically set limits
-        if ((is_topology_excl && event->TwoPion_exclusive()) ||
+        bool pass_topology =
+            (is_topology_excl && event->TwoPion_exclusive()) ||
             (is_topology_mProt && event->TwoPion_missingProt()) ||
             (is_topology_mPip && event->TwoPion_missingPip()) ||
-            (is_topology_mPim && event->TwoPion_missingPim())
-            ) {
-          if (event->W() > w_min_analysis && event->W() < w_max_analysis && 
-              event->Q2() > q2_min_analysis && event->Q2() < q2_max_analysis && 
-              event->weight() > 0.0) {
+            (is_topology_mPim && event->TwoPion_missingPim());
+
+        if (!pass_topology) {
+            rejected_topology++;
+            continue;
+        }
+          // if (event->W() > w_min_analysis && event->W() < w_max_analysis && 
+          //     event->Q2() > q2_min_analysis && event->Q2() < q2_max_analysis && 
+          //     event->weight() > 0.0) {
+
+          bool pass_wq2_weight =
+              event->W() > w_min_analysis &&
+              event->W() < w_max_analysis &&
+              event->Q2() > q2_min_analysis &&
+              event->Q2() < q2_max_analysis &&
+              event->weight() > 0.0;
+
+          if (!pass_wq2_weight) {
+              rejected_wq2_weight++;
+              continue;
+          }
+
+          events_survived_all_cuts++;
             // total_twopion_events++;
             total_twopion_events.fetch_add(1, std::memory_order_relaxed);
 
@@ -318,9 +438,9 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
             output.pim_theta_angle_btwn_P = event->pim_theta_angle_btwn_P();
 
            _root->Fill(output);
-          }
+          // }
         }
-      }
+      // }
     }
 
     // std::cout << "Percent = " << 100.0 * total_events.load() / num_of_events << std::endl;
@@ -328,6 +448,59 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
     // std::cout << " total no of twopion events = " << total_twopion_events.load() << std::endl;
 
     // return num_of_events;
+
+    // ============================================================
+    // EVENT-LEVEL CUT SUMMARY
+    // ============================================================
+
+    if (is_rec_data || is_exp_data) {
+
+        size_t accounted_events =
+            rejected_no_mc +
+            rejected_electron +
+            rejected_missing_particle +
+            rejected_topology +
+            rejected_wq2_weight +
+            events_survived_all_cuts;
+
+        std::cout << "\n\n";
+        std::cout << "========== EVENT CUT SUMMARY ==========\n";
+
+        std::cout << "Thread ID:                    "
+                  << thread_id << "\n";
+
+        std::cout << "Events read:                  "
+                  << events_read << "\n";
+
+        std::cout << "Rejected: no MC particles:    "
+                  << rejected_no_mc << "\n";
+
+        std::cout << "Rejected: electron cuts:      "
+                  << rejected_electron << "\n";
+
+        std::cout << "Rejected: missing particle:   "
+                  << rejected_missing_particle << "\n";
+
+        std::cout << "Rejected: topology:           "
+                  << rejected_topology << "\n";
+
+        std::cout << "Rejected: W/Q2/weight:        "
+                  << rejected_wq2_weight << "\n";
+
+        std::cout << "Survived all cuts:            "
+                  << events_survived_all_cuts << "\n";
+
+        std::cout << "---------------------------------------\n";
+
+        std::cout << "Events accounted for:         "
+                  << accounted_events << "\n";
+
+        std::cout << "Events not accounted for:     "
+                  << static_cast<long long>(events_read) -
+                    static_cast<long long>(accounted_events) << "\n";
+
+        std::cout << "=======================================\n\n";
+    }
 
     // Print final event counts
     std::cout << "\n========== FINAL EVENT COUNTS ==========\n";

@@ -4,6 +4,8 @@
 #include "constants.hpp"
 #include "deltat.hpp"
 #include "physics.hpp"
+#include <map>
+#include <string>
 
 class Cuts {
 protected:
@@ -22,6 +24,14 @@ class Pass2_Cuts : public Cuts
         bool is_gen_data;
         bool is_rec_data;
         bool is_exp_data;
+
+        // Cut counters
+        struct CutCounter {
+            long long tested = 0;
+            long long rejected = 0;
+        };
+
+        std::map<std::string, CutCounter> cut_counters;
         
     public:
     
@@ -45,6 +55,8 @@ class Pass2_Cuts : public Cuts
     bool CD_fiducial_had(int i);
     bool Hadron_Delta_vz_cut(int i);
     bool Hadron_Chi2pid_cut(int i);
+
+    void PrintCutSummary();
 
 };
 #endif
