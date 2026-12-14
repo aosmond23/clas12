@@ -52,13 +52,38 @@ int main(int argc, char** argv) {
         //         std::make_shared<RootWriter>(thread_filename, generated);
         // }
 
-        for (int i = 0; i < NUM_THREADS; i++) {
-                std::string thread_filename =
-                        outfilename.substr(0, outfilename.rfind(".root"))
-                        + "_thread" + std::to_string(i) + ".root";
+        // for (int i = 0; i < NUM_THREADS; i++) {
+        //         std::string thread_filename =
+        //                 outfilename.substr(0, outfilename.rfind(".root"))
+        //                 + "_thread" + std::to_string(i) + ".root";
 
-                root_output_files[i] =
-                        std::make_shared<RootWriter>(thread_filename, generated);
+        //         root_output_files[i] =
+        //                 std::make_shared<RootWriter>(thread_filename, generated);
+        // }
+
+        // Store the exact filename used by each thread
+        std::vector<std::string> thread_filenames(NUM_THREADS);
+
+        for (int i = 0; i < NUM_THREADS; i++) {
+
+        // Remove the .root extension before adding the thread identifier
+        std::string base_filename = outfilename;
+
+        size_t extension_position = base_filename.rfind(".root");
+
+        if (extension_position != std::string::npos) {
+                base_filename = base_filename.substr(0, extension_position);
+        }
+
+        // Construct the thread-specific filename
+        thread_filenames[i] =
+                base_filename + "_thread" + std::to_string(i) + ".root";
+
+        std::cout << "Creating thread output: "
+                << thread_filenames[i] << std::endl;
+
+        root_output_files[i] =
+                std::make_shared<RootWriter>(thread_filenames[i], generated);
         }
 
         // Make your histograms object as a shared pointer that all the threads will have
@@ -110,23 +135,104 @@ int main(int argc, char** argv) {
                 events += threads[i].get();
         }
 
+        // root_output_files.clear();
+
+        // if (NUM_THREADS > 1) {
+        //         TFileMerger merger;
+        //         merger.SetFastMethod(true);
+        //         merger.OutputFile(outfilename.c_str(), true);
+
+        //         for (int i = 0; i < NUM_THREADS; i++) {
+        //                 std::string thread_filename =
+        //                 outfilename + "_thread" + std::to_string(i) + ".root";
+        //                 merger.AddFile(thread_filename.c_str());
+        //         }
+
+        //         merger.Merge();
+        // } else {
+        //         std::string thread_filename = outfilename + "_thread0.root";
+        //         std::rename(thread_filename.c_str(), outfilename.c_str());
+        // }
+
+        // ============================================================
+        // CLOSE THREAD OUTPUT FILES
+        // ============================================================
+
+        std::cout << "\nClosing individual thread output files..." << std::endl;
+
+        // All threads have finished because we already called future.get()
         root_output_files.clear();
 
+
+        // ============================================================
+        // MERGE THREAD OUTPUT FILES
+        // ============================================================
+
         if (NUM_THREADS > 1) {
-                TFileMerger merger;
-                merger.SetFastMethod(true);
-                merger.OutputFile(outfilename.c_str(), true);
 
-                for (int i = 0; i < NUM_THREADS; i++) {
-                        std::string thread_filename =
-                        outfilename + "_thread" + std::to_string(i) + ".root";
-                        merger.AddFile(thread_filename.c_str());
+        std::cout << "\n========== MERGING ROOT FILES ==========\n";
+
+        TFileMerger merger;
+
+        // Enable fast ROOT merging
+        merger.SetFastMethod(true);
+
+        // Create the final output file
+        if (!merger.OutputFile(outfilename.c_str(), true)) {
+                std::cerr << "ERROR: Could not create merged output file: "
+                        << outfilename << std::endl;
+                return 1;
+        }
+
+        // Add each thread output file
+        for (int i = 0; i < NUM_THREADS; i++) {
+
+                std::cout << "Adding: " << thread_filenames[i] << std::endl;
+
+                if (!merger.AddFile(thread_filenames[i].c_str())) {
+                std::cerr << "ERROR: Could not add thread file: "
+                        << thread_filenames[i] << std::endl;
+                return 1;
                 }
+        }
 
-                merger.Merge();
-        } else {
-                std::string thread_filename = outfilename + "_thread0.root";
-                std::rename(thread_filename.c_str(), outfilename.c_str());
+        // Perform the merge
+        std::cout << "\nStarting ROOT merge..." << std::endl;
+
+        if (!merger.Merge()) {
+                std::cerr << "ERROR: ROOT file merging failed!" << std::endl;
+                return 1;
+        }
+
+        std::cout << "\nSuccessfully merged ROOT files!" << std::endl;
+        std::cout << "Final output: " << outfilename << std::endl;
+
+        }
+
+
+        // ============================================================
+        // SINGLE THREAD: RENAME OUTPUT FILE
+        // ============================================================
+
+        else {
+
+        std::cout << "\nOnly one thread used. Renaming output file..."
+                << std::endl;
+
+        if (std::rename(
+                thread_filenames[0].c_str(),
+                outfilename.c_str()) != 0) {
+
+                std::cerr << "ERROR: Could not rename "
+                        << thread_filenames[0]
+                        << " to "
+                        << outfilename << std::endl;
+
+                return 1;
+        }
+
+        std::cout << "Successfully renamed output file to: "
+                << outfilename << std::endl;
         }
 
         // Timer and Hz calculator functions that print at the end
