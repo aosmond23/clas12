@@ -91,8 +91,6 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
   for (size_t current_event = 0; current_event < num_of_events; current_event++) {
 
     // Get current event
-    // _chain->GetEntry(current_event);
-
     Long64_t bytes_read = _chain->GetEntry(current_event);
 
     if (current_event < 20) {
@@ -113,12 +111,6 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
 
     if (current_event < 10) {
         std::cout
-            // << "event=" << current_event
-            // << " gpart=" << data->gpart()
-            // << " mc_npart=" << data->mc_npart()
-            // << " run=" << data->run()
-            // << " event=" << data->event()
-
             << "Thread " << thread_id
             << " current_event=" << current_event
             << " data->event()=" << data->event()
@@ -161,9 +153,6 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         output.q2_mc = mc_event->Q2_mc();
         output.weight_gen = mc_event->weight();
 
-        // static std::atomic<size_t> gen_fill_count{0};
-        // gen_fill_count.fetch_add(1, std::memory_order_relaxed);
-
         _root->Fill(output);
         ++gen_fill_count;
         total_events.fetch_add(1, std::memory_order_relaxed);
@@ -185,9 +174,6 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         output.pid_prot_mc = 0;
         output.pid_pip_mc = 0;
         output.pid_pim_mc = 0;
-
-        // Make cuts
-        // if (is_rec_data && data->mc_npart() < 1) continue;
 
         // Reject reconstructed events with no MC particles
         if (is_rec_data && data->mc_npart() < 1) {
@@ -260,14 +246,9 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         pim_idx  = best(pim_score);
 
         // Check whether the event has the particles required by its topology
-        bool requires_proton =
-            is_topology_excl || is_topology_mPip || is_topology_mPim;
-
-        bool requires_pip =
-            is_topology_excl || is_topology_mProt || is_topology_mPim;
-
-        bool requires_pim =
-            is_topology_excl || is_topology_mProt || is_topology_mPip;
+        bool requires_proton = is_topology_excl || is_topology_mPip || is_topology_mPim;
+        bool requires_pip = is_topology_excl || is_topology_mProt || is_topology_mPim;
+        bool requires_pim = is_topology_excl || is_topology_mProt || is_topology_mPip;
 
         if ((requires_proton && prot_idx < 0) ||
             (requires_pip && pip_idx < 0) ||
@@ -280,32 +261,6 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
         if (prot_idx >= 0) event->SetProton(prot_idx);
         if (pip_idx  >= 0) event->SetPip(pip_idx);
         if (pim_idx  >= 0) event->SetPim(pim_idx);
-
-        // auto get_mc_pid = [&](int rec_index) {
-        //     if (rec_index < 0) return -999;
-        //     int mc_idx = data->rectoGen_mcindex(rec_index);
-            
-        //     if (mc_idx >= 0 && mc_idx < data->mc_npart()) {
-        //         return data->mc_pid(mc_idx);
-        //     }
-
-        //     return -999;
-        // };
-
-        // if (prot_idx >= 0) {
-        //     output.pid_prot_rec = data->pid(prot_idx);
-        //     output.pid_prot_mc  = get_mc_pid(prot_idx);
-        // }
-
-        // if (pip_idx >= 0) {
-        //     output.pid_pip_rec = data->pid(pip_idx);
-        //     output.pid_pip_mc  = get_mc_pid(pip_idx);
-        // }
-
-        // if (pim_idx >= 0) {
-        //     output.pid_pim_rec = data->pid(pim_idx);
-        //     output.pid_pim_mc  = get_mc_pid(pim_idx);
-        // }
 
         // Only retrieve MC particle information for reconstructed simulation.
         if (is_rec_data) {
@@ -443,16 +398,7 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
       // }
     }
 
-    // std::cout << "Percent = " << 100.0 * total_events.load() / num_of_events << std::endl;
-    // std::cout << " total no of processed events = " << total_events.load() << std::endl;
-    // std::cout << " total no of twopion events = " << total_twopion_events.load() << std::endl;
-
-    // return num_of_events;
-
-    // ============================================================
     // EVENT-LEVEL CUT SUMMARY
-    // ============================================================
-
     if (is_rec_data || is_exp_data) {
 
         size_t accounted_events =
@@ -465,40 +411,17 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
 
         std::cout << "\n\n";
         std::cout << "========== EVENT CUT SUMMARY ==========\n";
-
-        std::cout << "Thread ID:                    "
-                  << thread_id << "\n";
-
-        std::cout << "Events read:                  "
-                  << events_read << "\n";
-
-        std::cout << "Rejected: no MC particles:    "
-                  << rejected_no_mc << "\n";
-
-        std::cout << "Rejected: electron cuts:      "
-                  << rejected_electron << "\n";
-
-        std::cout << "Rejected: missing particle:   "
-                  << rejected_missing_particle << "\n";
-
-        std::cout << "Rejected: topology:           "
-                  << rejected_topology << "\n";
-
-        std::cout << "Rejected: W/Q2/weight:        "
-                  << rejected_wq2_weight << "\n";
-
-        std::cout << "Survived all cuts:            "
-                  << events_survived_all_cuts << "\n";
-
+        std::cout << "Thread ID:                    " << thread_id << "\n";
+        std::cout << "Events read:                  " << events_read << "\n";
+        std::cout << "Rejected: no MC particles:    " << rejected_no_mc << "\n";
+        std::cout << "Rejected: electron cuts:      " << rejected_electron << "\n";
+        std::cout << "Rejected: missing particle:   " << rejected_missing_particle << "\n";
+        std::cout << "Rejected: topology:           " << rejected_topology << "\n";
+        std::cout << "Rejected: W/Q2/weight:        " << rejected_wq2_weight << "\n";
+        std::cout << "Survived all cuts:            " << events_survived_all_cuts << "\n";
         std::cout << "---------------------------------------\n";
-
-        std::cout << "Events accounted for:         "
-                  << accounted_events << "\n";
-
-        std::cout << "Events not accounted for:     "
-                  << static_cast<long long>(events_read) -
-                    static_cast<long long>(accounted_events) << "\n";
-
+        std::cout << "Events accounted for:         " << accounted_events << "\n";
+        std::cout << "Events not accounted for:     " << static_cast<long long>(events_read) - static_cast<long long>(accounted_events) << "\n";
         std::cout << "=======================================\n\n";
     }
 
@@ -506,18 +429,13 @@ size_t run(std::shared_ptr<TChain> _chain, const std::shared_ptr<RootWriter>& _r
     std::cout << "\n========== FINAL EVENT COUNTS ==========\n";
     std::cout << "Thread ID: " << thread_id << std::endl;
     std::cout << "Total chain entries: " << num_of_events << std::endl;
-    std::cout << "Total no. of processed events: "
-              << total_events.load() << std::endl;
-    std::cout << "Total no. of twopion events: "
-              << total_twopion_events.load() << std::endl;
-    std::cout << "Generated fill count: "
-              << gen_fill_count << std::endl;
+    std::cout << "Total no. of processed events: " << total_events.load() << std::endl;
+    std::cout << "Total no. of twopion events: " << total_twopion_events.load() << std::endl;
+    std::cout << "Generated fill count: " << gen_fill_count << std::endl;
     std::cout << "========================================\n";
 
     if (num_of_events > 0) {
-        std::cout << "Percent processed = "
-                  << 100.0 * total_events.load() / num_of_events
-                  << "%" << std::endl;
+        std::cout << "Percent processed = " << 100.0 * total_events.load() / num_of_events << "%" << std::endl;
     }
 
     return num_of_events;

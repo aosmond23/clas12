@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
         TFileMerger merger;
 
         // Enable fast ROOT merging
-        merger.SetFastMethod(true);
+        merger.SetFastMethod(false);
 
         // Create the final output file
         if (!merger.OutputFile(outfilename.c_str(), true)) {
